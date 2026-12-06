@@ -1,0 +1,3 @@
+python-chess>=1.10
+openai>=1.40
+flask>=3.0

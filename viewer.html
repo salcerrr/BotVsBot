@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor de partidas LLM vs LLM</title>
+<style>
+  :root {
+    --ink: #141d28;
+    --panel: #1c2836;
+    --panel-hi: #243445;
+    --line: #33465a;
+    --text: #ede8dc;
+    --muted: #98a4b3;
+    --mustard: #f2c14e;
+    --vermilion: #ff7a59;
+    --sage: #8fd1a8;
+    --sand: #e6dcc4;
+    --steel: #5b7b99;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--ink); color: var(--text); font-family: var(--sans); }
+  body { min-height: 100vh; }
+  button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--mustard); outline-offset: 2px; }
+
+  .app { max-width: 1160px; margin: 0 auto; padding: 22px 20px 48px; }
+
+  /* Cabecera */
+  .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+  h1 { margin: 0; font-family: var(--serif); font-size: 2rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.1; }
+  .sub { margin: 6px 0 0; color: var(--muted); font-size: .92rem; }
+
+  .btn {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 9px;
+    padding: 9px 14px; cursor: pointer; transition: background .12s, border-color .12s;
+  }
+  .btn:hover:not(:disabled) { background: var(--panel-hi); border-color: var(--steel); }
+  .btn:disabled { opacity: .35; cursor: default; }
+  .btn.icon { width: 44px; padding: 9px 0; text-align: center; }
+  .btn.primary { background: var(--mustard); border-color: var(--mustard); color: #1b1405; font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { background: #f7cd6c; border-color: #f7cd6c; }
+
+  /* Pantalla de carga */
+  .drop {
+    border: 2px dashed var(--line); border-radius: 18px; padding: 64px 24px; text-align: center;
+    max-width: 640px; margin: 40px auto;
+  }
+  .drop.over { border-color: var(--mustard); background: rgba(242, 193, 78, .06); }
+  .drop h2 { font-family: var(--serif); font-weight: 600; font-size: 1.5rem; margin: 0 0 8px; }
+  .drop p { color: var(--muted); margin: 0 0 22px; }
+
+  /* Escenario */
+  .stage { display: grid; grid-template-columns: minmax(0, 640px) minmax(300px, 1fr); gap: 32px; align-items: start; }
+  @media (max-width: 920px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Jugadores */
+  .player { display: flex; align-items: center; gap: 12px; padding: 10px 2px; min-height: 58px; }
+  .swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+  .swatch.white { background: #fffaf0; box-shadow: 0 0 0 2px var(--steel); }
+  .swatch.black { background: #0a0f15; box-shadow: 0 0 0 2px var(--steel); }
+  .who { min-width: 0; flex: 1; }
+  .pname { font-family: var(--serif); font-size: 1.15rem; font-weight: 600; }
+  .pmodel { color: var(--muted); font-size: .84rem; margin-left: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+  .chip { font-size: .76rem; padding: 2px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+  .chip.on { color: var(--mustard); border-color: rgba(242, 193, 78, .5); }
+  .pright { text-align: right; font-size: .84rem; color: var(--muted); flex: none; }
+  .pright .bad { color: var(--vermilion); }
+  .turnmark { display: inline-flex; align-items: center; gap: 6px; color: var(--mustard); margin-top: 3px; }
+  .turnmark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--mustard); }
+
+  /* Tablero */
+  .board {
+    display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1; width: 100%;
+    border-radius: 6px; overflow: hidden; container-type: inline-size;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  }
+  .sq { position: relative; display: flex; align-items: center; justify-content: center; }
+  .sq.light { background: var(--sand); }
+  .sq.dark { background: var(--steel); }
+  .sq.hl::before { content: ""; position: absolute; inset: 0; background: rgba(242, 193, 78, .55); }
+  .piece {
+    position: relative; z-index: 1; font-size: 10.4cqw; line-height: 1; user-select: none;
+    font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", "DejaVu Sans", sans-serif;
+  }
+  .piece.w { color: #fffaf0; -webkit-text-stroke: .32cqw #1d1308; paint-order: stroke fill; }
+  .piece.b { color: #1b1410; text-shadow: 0 0 .5cqw rgba(255, 255, 255, .35); }
+  .coord { position: absolute; z-index: 2; font-size: 1.9cqw; font-weight: 700; pointer-events: none; }
+  .coord.rank { top: .6cqw; left: .8cqw; }
+  .coord.file { bottom: .5cqw; right: .8cqw; }
+  .sq.light .coord { color: var(--steel); }
+  .sq.dark .coord { color: var(--sand); }
+
+  /* Controles */
+  .controls { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+  .controls input[type=range] { flex: 1; accent-color: var(--mustard); min-width: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; color: var(--muted); font-size: .9rem; }
+  .toolbar select { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; }
+  .counter { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .hint { margin-top: 10px; color: var(--muted); font-size: .82rem; }
+  kbd { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; font: inherit; font-size: .8rem; }
+
+  /* Pensamiento: lo central de la pantalla */
+  .moveno { color: var(--muted); font-size: .92rem; }
+  .sanrow { display: flex; align-items: baseline; gap: 12px; margin-top: 2px; }
+  .san { font-family: var(--serif); font-size: 2.6rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
+  .by { color: var(--muted); }
+  .bubble {
+    position: relative; margin: 16px 0 0; padding: 18px 22px; border-radius: 20px;
+    font-family: var(--serif); font-style: italic; font-size: 1.2rem; line-height: 1.55;
+    animation: pop .16s ease-out;
+  }
+  .bubble.white { background: var(--sand); color: #1b2430; }
+  .bubble.black { background: #0a1018; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+  .bubble::before {
+    content: ""; position: absolute; top: -8px; left: 30px; width: 16px; height: 16px;
+    background: inherit; transform: rotate(45deg); border-radius: 3px;
+  }
+  .bubble.empty { color: var(--muted); }
+  @keyframes pop { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+  .seen { margin-top: 10px; font-size: .86rem; color: var(--mustard); }
+  .tokens { margin-top: 8px; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .attempts { margin-top: 16px; }
+  .attempts h3 { margin: 0 0 8px; font-size: .95rem; font-weight: 600; color: var(--vermilion); }
+  .attempt { border-left: 3px solid var(--vermilion); padding: 4px 0 4px 12px; margin-bottom: 8px; }
+  .attempt .mv-text { font-family: var(--serif); font-weight: 700; font-size: 1.05rem; }
+  .attempt .why { color: var(--muted); font-size: .84rem; margin-left: 8px; }
+  .attempt .th { color: var(--muted); font-size: .88rem; font-style: italic; margin-top: 2px; }
+
+  .result { margin-top: 20px; padding: 16px 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+  .result .big { font-family: var(--serif); font-size: 1.7rem; font-weight: 700; }
+  .result p { margin: 4px 0 0; color: var(--muted); }
+
+  .intro h2 { font-family: var(--serif); font-size: 1.6rem; font-weight: 600; margin: 0 0 6px; }
+  .intro p { color: var(--muted); margin: 0; max-width: 46ch; line-height: 1.5; }
+
+  /* Lista de jugadas */
+  .moves { margin-top: 22px; max-height: 300px; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  .movegrid { display: grid; grid-template-columns: 2.6rem 1fr 1fr; align-items: center; }
+  .mnum { color: var(--muted); padding-left: 8px; font-variant-numeric: tabular-nums; font-family: var(--serif); }
+  .mv { background: none; border: 0; border-radius: 7px; padding: 5px 9px; text-align: left; cursor: pointer; font-family: var(--serif); font-size: 1.02rem; }
+  .mv:hover { background: var(--panel-hi); }
+  .mv.active { background: var(--mustard); color: #1b1405; font-weight: 700; }
+  .mv.flag::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--vermilion); margin-left: 7px; vertical-align: middle; }
+
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<!--EMBEDDED_GAME-->
+<div class="app">
+  <header class="top">
+    <div>
+      <h1 id="title">Visor de partidas</h1>
+      <p class="sub" id="subtitle">LLM contra LLM, jugada por jugada.</p>
+    </div>
+    <div>
+      <button class="btn" id="open" type="button">Abrir otra partida</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <section class="drop" id="drop">
+    <h2>Elegí una partida</h2>
+    <p>Soltá acá un archivo <b>game_….json</b> generado por <b>run.py</b>, o buscalo en tu carpeta <b>games</b>.</p>
+    <button class="btn primary" id="pick" type="button">Elegir archivo</button>
+  </section>
+
+  <main class="stage" id="stage" hidden>
+    <div>
+      <div class="player" id="top-player"></div>
+      <div class="board" id="board" role="img" aria-label="Tablero"></div>
+      <div class="player" id="bottom-player"></div>
+
+      <div class="controls">
+        <button class="btn icon" id="first" type="button" aria-label="Posición inicial" title="Inicio (Home)">⏮</button>
+        <button class="btn icon" id="prev" type="button" aria-label="Jugada anterior" title="Anterior (←)">◀</button>
+        <input id="slider" type="range" min="0" max="0" value="0" aria-label="Jugada">
+        <button class="btn icon" id="next" type="button" aria-label="Jugada siguiente" title="Siguiente (→)">▶</button>
+        <button class="btn icon" id="last" type="button" aria-label="Última jugada" title="Final (End)">⏭</button>
+      </div>
+      <div class="toolbar">
+        <button class="btn" id="play" type="button">Reproducir</button>
+        <label>Velocidad
+          <select id="speed">
+            <option value="2500">Lenta</option>
+            <option value="1400" selected>Normal</option>
+            <option value="600">Rápida</option>
+          </select>
+        </label>
+        <button class="btn" id="flip" type="button">Girar tablero</button>
+        <span class="counter" id="counter"></span>
+      </div>
+      <p class="hint">Atajos: <kbd>←</kbd> <kbd>→</kbd> navegan, <kbd>Inicio</kbd> y <kbd>Fin</kbd> saltan, <kbd>Espacio</kbd> reproduce, <kbd>F</kbd> gira el tablero.</p>
+    </div>
+
+    <aside>
+      <div id="thought"></div>
+      <div class="moves" id="moves"><div class="movegrid" id="movegrid"></div></div>
+    </aside>
+  </main>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const PIECES = { K: '\u265A', Q: '\u265B', R: '\u265C', B: '\u265D', N: '\u265E', P: '\u265F' };
+  const CTX_LABEL = {
+    'off': 'sin tablero',
+    'board': 've el tablero',
+    'board+legal': 'tablero y jugadas legales'
+  };
+  const TERM_LABEL = {
+    checkmate: 'jaque mate',
+    stalemate: 'rey ahogado',
+    insufficient_material: 'material insuficiente',
+    seventyfive_moves: 'regla de las 75 jugadas',
+    fivefold_repetition: 'repetición cinco veces',
+    fifty_moves: 'regla de las 50 jugadas',
+    threefold_repetition: 'triple repetición',
+    forfeit: 'se quedó sin jugadas válidas',
+    max_plies: 'se llegó al límite de jugadas',
+    interrupted: 'partida interrumpida',
+    error: 'error de la API',
+    in_progress: 'sin terminar'
+  };
+
+  let game = null, cur = 0, flipped = false, timer = null;
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  const sideLabel = (s) => (s === 'white' ? 'blancas' : 'negras');
+  const other = (s) => (s === 'white' ? 'black' : 'white');
+
+  /* ---------- Carga ---------- */
+  function loadGame(data) {
+    if (!data || !data.meta || !Array.isArray(data.plies)) {
+      alert('El archivo no parece una partida generada por run.py.');
+      return;
+    }
+    stop();
+    game = data; cur = 0; flipped = false;
+    $('drop').hidden = true;
+    $('stage').hidden = false;
+    $('title').textContent = `${data.meta.white.name} contra ${data.meta.black.name}`;
+    const when = data.meta.started ? new Date(data.meta.started).toLocaleString('es-AR') : '';
+    $('subtitle').textContent = when ? `Partida del ${when}` : 'Partida';
+    buildMoveList();
+    $('moves').hidden = data.plies.length === 0;
+    render();
+  }
+
+  function readFile(file) {
+    if (!file) return;
+    file.text()
+      .then((t) => loadGame(JSON.parse(t)))
+      .catch(() => alert('No pude leer ese archivo como JSON.'));
+  }
+
+  /* ---------- Tablero ---------- */
+  function parseFen(fen) {
+    return fen.split(' ')[0].split('/').map((rank) => {
+      const row = [];
+      for (const ch of rank) {
+        if (/\d/.test(ch)) for (let i = 0; i < Number(ch); i++) row.push(null);
+        else row.push(ch);
+      }
+      return row;
+    });
+  }
+
+  function currentFen() {
+    return cur === 0 ? game.meta.start_fen : game.plies[cur - 1].fen;
+  }
+
+  function renderBoard() {
+    const grid = parseFen(currentFen());
+    const last = cur > 0 ? game.plies[cur - 1].uci : '';
+    const from = last.slice(0, 2), to = last.slice(2, 4);
+    const board = $('board');
+    board.replaceChildren();
+    board.setAttribute('aria-label', cur === 0 ? 'Tablero, posición inicial' : `Tablero después de la jugada ${cur}`);
+
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const row = flipped ? 7 - r : r;
+        const col = flipped ? 7 - c : c;
+        const name = 'abcdefgh'[col] + (8 - row);
+        const sq = el('div', 'sq ' + ((row + col) % 2 === 0 ? 'light' : 'dark'));
+        if (name === from || name === to) sq.classList.add('hl');
+        const p = grid[row][col];
+        if (p) {
+          const isWhite = p === p.toUpperCase();
+          sq.append(el('span', 'piece ' + (isWhite ? 'w' : 'b'), PIECES[p.toUpperCase()] + '\uFE0E'));
+        }
+        if (c === 0) sq.append(el('span', 'coord rank', String(8 - row)));
+        if (r === 7) sq.append(el('span', 'coord file', 'abcdefgh'[col]));
+        board.append(sq);
+      }
+    }
+  }
+
+  /* ---------- Jugadores ---------- */
+  function illegalUpTo(side) {
+    let n = 0;
+    for (let i = 0; i < cur; i++) {
+      const p = game.plies[i];
+      if (p.color === side) n += (p.attempts || []).length;
+    }
+    if (cur === game.plies.length && game.meta.forfeit && game.meta.forfeit.color === side) {
+      n += game.meta.forfeit.attempts.length;
+    }
+    return n;
+  }
+
+  function chip(text, tone) {
+    return el('span', 'chip' + (tone ? ' ' + tone : ''), text);
+  }
+
+  function fillPlayer(node, side, toMove) {
+    const p = game.meta[side];
+    const opp = game.meta[other(side)];
+    node.replaceChildren();
+
+    const who = el('div', 'who');
+    const line = el('div');
+    line.append(el('span', 'pname', p.name), el('span', 'pmodel', p.model));
+    const chips = el('div', 'chips');
+    chips.append(chip(CTX_LABEL[p.active_context] || p.active_context));
+    if (p.mind_reading) chips.append(chip('lee los pensamientos del rival', 'on'));
+    if (opp.mind_reading) chips.append(chip(p.tell_mind_read ? 'sabe que lo leen' : 'no sabe que lo leen'));
+    who.append(line, chips);
+
+    const right = el('div', 'pright');
+    const ill = illegalUpTo(side);
+    right.append(el('div', ill ? 'bad' : '', `Intentos ilegales: ${ill}`));
+    if (toMove) right.append(el('div', 'turnmark', 'le toca mover'));
+
+    node.append(el('span', 'swatch ' + side), who, right);
+  }
+
+  function renderPlayers() {
+    const over = cur === game.plies.length && game.meta.result !== '*';
+    const toMove = over ? null : (cur % 2 === 0 ? 'white' : 'black');
+    const topSide = flipped ? 'white' : 'black';
+    fillPlayer($('top-player'), topSide, toMove === topSide);
+    fillPlayer($('bottom-player'), other(topSide), toMove === other(topSide));
+  }
+
+  /* ---------- Pensamiento e info de la jugada ---------- */
+  function attemptList(title, attempts) {
+    const box = el('div', 'attempts');
+    box.append(el('h3', '', title));
+    for (const a of attempts) {
+      const row = el('div', 'attempt');
+      const head = el('div');
+      head.append(
+        el('span', 'mv-text', a.text),
+        el('span', 'why', a.reason === 'unreadable' ? 'no se pudo leer' : 'jugada ilegal')
+      );
+      row.append(head);
+      if (a.thoughts) row.append(el('div', 'th', a.thoughts));
+      box.append(row);
+    }
+    return box;
+  }
+
+  function resultCard() {
+    const m = game.meta;
+    const card = el('div', 'result');
+    let headline = 'Partida sin terminar';
+    if (m.result === '1-0') headline = `Ganan las blancas (${m.white.name})`;
+    else if (m.result === '0-1') headline = `Ganan las negras (${m.black.name})`;
+    else if (m.result === '1/2-1/2') headline = 'Tablas';
+    card.append(el('div', 'big', m.result), el('p', '', headline));
+    card.append(el('p', '', TERM_LABEL[m.termination] || m.termination));
+    if (m.error) card.append(el('p', '', m.error));
+    if (m.forfeit) {
+      const who = game.meta[m.forfeit.color].name;
+      card.append(attemptList(`Últimos intentos de ${who}`, m.forfeit.attempts));
+    }
+    return card;
+  }
+
+  function renderThought() {
+    const box = $('thought');
+    box.replaceChildren();
+
+    if (cur === 0) {
+      const intro = el('div', 'intro');
+      intro.append(el('h2', '', 'Posición inicial'));
+      if (game.plies.length > 0) {
+        intro.append(el('p', '', 'Avanzá jugada por jugada para ver qué pensó cada modelo antes de mover. También podés volver atrás.'));
+      } else {
+        intro.append(el('p', '', 'En esta partida no se llegó a jugar ninguna jugada.'));
+      }
+      box.append(intro);
+    } else {
+      const ply = game.plies[cur - 1];
+      const player = game.meta[ply.color];
+      const opp = game.meta[other(ply.color)];
+
+      box.append(el('div', 'moveno', `Jugada ${Math.ceil(cur / 2)} de las ${sideLabel(ply.color)}`));
+      const row = el('div', 'sanrow');
+      row.append(el('span', 'san', ply.san), el('span', 'by', player.name));
+      box.append(row);
+
+      const bubble = el('blockquote', 'bubble ' + ply.color);
+      if (ply.thoughts) bubble.textContent = ply.thoughts;
+      else { bubble.textContent = '(sin pensamientos)'; bubble.classList.add('empty'); }
+      box.append(bubble);
+
+      if (opp.mind_reading && cur < game.plies.length) {
+        box.append(el('div', 'seen', 'El rival leyó este pensamiento antes de mover.'));
+      }
+      const t = ply.tokens || {};
+      if (t.prompt || t.completion) {
+        box.append(el('div', 'tokens', `Tokens: ${t.prompt} de entrada, ${t.completion} de salida`));
+      }
+      if (ply.attempts && ply.attempts.length) {
+        box.append(attemptList(`Antes de esta jugada intentó ${ply.attempts.length} ${ply.attempts.length === 1 ? 'respuesta inválida' : 'respuestas inválidas'}`, ply.attempts));
+      }
+    }
+    if (cur === game.plies.length) box.append(resultCard());
+  }
+
+  /* ---------- Lista de jugadas ---------- */
+  function buildMoveList() {
+    const grid = $('movegrid');
+    grid.replaceChildren();
+    game.plies.forEach((p, i) => {
+      if (i % 2 === 0) grid.append(el('span', 'mnum', `${i / 2 + 1}.`));
+      const b = el('button', 'mv', p.san);
+      b.type = 'button';
+      b.dataset.i = String(i + 1);
+      if (p.attempts && p.attempts.length) {
+        b.classList.add('flag');
+        b.title = `${p.attempts.length} respuesta(s) inválida(s) antes de esta jugada`;
+      }
+      b.addEventListener('click', () => { stop(); cur = i + 1; render(); });
+      grid.append(b);
+    });
+  }
+
+  function markActive() {
+    let active = null;
+    for (const b of $('movegrid').querySelectorAll('.mv')) {
+      const on = Number(b.dataset.i) === cur;
+      b.classList.toggle('active', on);
+      if (on) active = b;
+    }
+    if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  /* ---------- Render general ---------- */
+  function render() {
+    const n = game.plies.length;
+    cur = Math.max(0, Math.min(n, cur));
+    renderBoard();
+    renderPlayers();
+    renderThought();
+    markActive();
+    $('slider').max = String(n);
+    $('slider').value = String(cur);
+    $('counter').textContent = `Jugada ${cur} de ${n}`;
+    $('first').disabled = $('prev').disabled = cur === 0;
+    $('next').disabled = $('last').disabled = cur === n;
+  }
+
+  /* ---------- Reproducción ---------- */
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    $('play').textContent = 'Reproducir';
+  }
+  function play() {
+    if (!game) return;
+    if (cur >= game.plies.length) cur = 0;
+    render();
+    $('play').textContent = 'Pausa';
+    timer = setInterval(() => {
+      if (cur >= game.plies.length) { stop(); return; }
+      cur++;
+      render();
+      if (cur >= game.plies.length) stop();
+    }, Number($('speed').value));
+  }
+  const step = (d) => { if (!game) return; stop(); cur += d; render(); };
+
+  /* ---------- Eventos ---------- */
+  $('first').addEventListener('click', () => { stop(); cur = 0; render(); });
+  $('last').addEventListener('click', () => { stop(); cur = game.plies.length; render(); });
+  $('prev').addEventListener('click', () => step(-1));
+  $('next').addEventListener('click', () => step(1));
+  $('slider').addEventListener('input', (e) => { stop(); cur = Number(e.target.value); render(); });
+  $('play').addEventListener('click', () => (timer ? stop() : play()));
+  $('speed').addEventListener('change', () => { if (timer) { stop(); play(); } });
+  $('flip').addEventListener('click', () => { flipped = !flipped; render(); });
+
+  const fileInput = $('file');
+  $('open').addEventListener('click', () => fileInput.click());
+  $('pick').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => { readFile(fileInput.files[0]); fileInput.value = ''; });
+
+  window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
+  window.addEventListener('dragleave', () => $('drop').classList.remove('over'));
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    $('drop').classList.remove('over');
+    readFile(e.dataTransfer.files[0]);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!game || e.target.matches('select, input[type=file]')) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+    else if (e.key === 'Home') { e.preventDefault(); stop(); cur = 0; render(); }
+    else if (e.key === 'End') { e.preventDefault(); stop(); cur = game.plies.length; render(); }
+    else if (e.key === ' ' && !e.target.matches('button')) { e.preventDefault(); timer ? stop() : play(); }
+    else if (e.key === 'f' || e.key === 'F') { flipped = !flipped; render(); }
+  });
+
+  /* ---------- Partida embebida por run.py ---------- */
+  const embedded = $('embedded-game');
+  if (embedded && embedded.textContent.trim()) {
+    try { loadGame(JSON.parse(embedded.textContent)); }
+    catch (err) { console.error('No pude leer la partida embebida', err); }
+  }
+})();
+</script>
+</body>
+</html>

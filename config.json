@@ -1,0 +1,30 @@
+{
+  "max_retries_per_move": 3,
+  "max_plies": 200,
+  "players": {
+    "white": {
+      "name": "Gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+      "api_key_env": "GEMINI_API_KEY",
+      "model": "gemini-3.8-flash",
+      "min_interval": 5,
+      "max_tokens": 4096,
+      "extra_params": { "reasoning_effort": "low" },
+      "active_context": "off",
+      "mind_reading": false,
+      "tell_mind_read": false
+    },
+    "black": {
+      "name": "Groq",
+      "base_url": "https://api.groq.com/openai/v1",
+      "api_key_env": "GROQ_API_KEY",
+      "model": "openai/gpt-oss-120b",
+      "min_interval": 2.5,
+      "max_tokens": 4096,
+      "extra_params": { "reasoning_effort": "low" },
+      "active_context": "off",
+      "mind_reading": false,
+      "tell_mind_read": false
+    }
+  }
+}

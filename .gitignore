@@ -1,0 +1,20 @@
+# Secretos y configuración local
+keys.json
+settings.json
+
+# Partidas guardadas localmente
+games/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Editor y sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
