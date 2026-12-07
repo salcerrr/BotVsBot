@@ -31,6 +31,8 @@ PROMO_OF = {"Q": chess.QUEEN, "R": chess.ROOK, "B": chess.BISHOP, "N": chess.KNI
 
 # Coordenadas: e2e5, e2-e5, Bc1-c5, e7e8q
 _COORDS = re.compile(r"^([KQRBNP])?([a-h][1-8])\s*[-x:]?\s*([a-h][1-8])\s*=?\s*([qrbnQRBN])?[+#!?]*$")
+# Spawn explícito estilo notación del visor: Q@e7, N@e6, P@e8=Q
+_SPAWN_AT = re.compile(r"^([KQRBNP])@([a-h][1-8])(?:=?([QRBNqrbn]))?[+#!?]*$")
 # SAN con destino ilegal: Nf6, exd5, Nbd2, Qxh7, e8=Q
 _SAN = re.compile(r"^([KQRBN])?([a-h])?([1-8])?[x:]?([a-h][1-8])(?:=?([QRBNqrbn]))?[+#!?]*$")
 _CASTLE = re.compile(r"^O-O(-O)?[+#!?]*$")
@@ -132,6 +134,9 @@ def chaos_move(board, text, total=False):
         m = _CASTLE.match(t)
         if m:
             return _castle(board, color, long_side=bool(m.group(1)))
+        m = _SPAWN_AT.match(t)
+        if m:
+            return _spawn(board, color, PIECE_OF[m.group(1)], chess.parse_square(m.group(2)), m.group(3))
 
     m = _COORDS.match(t)
     if m:

@@ -14,10 +14,11 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file
 
-from engine import RESUMABLE, GameRunner
+from engine import RESUMABLE, GameRunner, save_game
 from llm_client import LLMClient, list_models
 from providers import (PROVIDERS, default_config, normalize_config,
                        normalize_player)
+from uci_engine import UCIClient, analyze_game, discover_engines, discover_weights
 
 HERE = Path(__file__).parent
 GAMES_DIR = HERE / "games"
@@ -111,10 +112,17 @@ def piece_image(name):
 def api_state():
     keys = load_keys()
     current = live_runner()
+    engines = discover_engines()
+    providers_out = {pid: dict(info) for pid, info in PROVIDERS.items()}
+    if "uci" in providers_out:
+        uci_models = ["stockfish (auto)"] + [e["id"] for e in engines]
+        providers_out["uci"]["models"] = list(dict.fromkeys(uci_models))
     return jsonify({
-        "providers": PROVIDERS,
+        "providers": providers_out,
         "settings": load_settings(),
         "keys": {pid: key_hint(keys.get(pid)) for pid in PROVIDERS if keys.get(pid)},
+        "uci_engines": engines,
+        "uci_weights": discover_weights(),
         "live": {"game_id": current.game_id} if current else None,
     })
 
@@ -142,6 +150,12 @@ def api_models():
     pid = body.get("provider")
     if pid not in PROVIDERS:
         return jsonify({"ok": False, "message": "Proveedor desconocido."})
+    if pid == "uci":
+        engines = discover_engines()
+        models = list(dict.fromkeys(["stockfish (auto)"] + [e["id"] for e in engines]))
+        if not engines:
+            return jsonify({"ok": False, "message": "No encontré ejecutables en engines/ ni Stockfish en el PATH."})
+        return jsonify({"ok": True, "models": models, "count": len(engines)})
     prov = PROVIDERS[pid]
     if pid == "custom":
         base_url = str(body.get("base_url") or "").strip()
@@ -165,6 +179,9 @@ def api_test():
         player = normalize_player(body.get("player"), "este jugador")
     except ValueError as exc:
         return jsonify({"ok": False, "message": str(exc)})
+    if player["provider"] == "uci":
+        ok, message = UCIClient(player).ping()
+        return jsonify({"ok": ok, "message": message})
     key = load_keys().get(player["provider"], "")
     if PROVIDERS[player["provider"]]["needs_key"] and not key:
         return jsonify({"ok": False, "message": "Primero cargá una key para este proveedor."})
@@ -247,6 +264,14 @@ def api_games():
             continue
         meta = data["meta"]
         live = gid == live_id
+        analysis = data.get("analysis")
+        acc = None
+        if isinstance(analysis, dict) and isinstance(analysis.get("summary"), dict):
+            s = analysis["summary"]
+            acc = {
+                "white": (s.get("white") or {}).get("accuracy"),
+                "black": (s.get("black") or {}).get("accuracy"),
+            }
         games.append({
             "id": gid,
             "started": meta.get("started"),
@@ -257,6 +282,8 @@ def api_games():
             "termination": meta.get("termination", ""),
             "live": live,
             "resumable": (not live) and meta.get("termination") in RESUMABLE,
+            "analyzed": bool(analysis),
+            "accuracy": acc,
         })
     return jsonify({"games": games})
 
@@ -269,6 +296,58 @@ def api_game(gid):
     if not path.exists():
         abort(404, description="No encontré esa partida.")
     return app.response_class(path.read_text(encoding="utf-8"), mimetype="application/json")
+
+
+def _parse_analysis_opts(body):
+    depth = body.get("depth", 12)
+    time_ms = body.get("time_ms", 150)
+    try:
+        depth = max(6, min(20, int(depth)))
+        time_ms = max(30, min(2000, int(time_ms)))
+    except (TypeError, ValueError):
+        abort(400, description="Profundidad o tiempo inválido.")
+    engine_spec = str(body.get("engine") or "stockfish").strip()
+    return engine_spec, depth, time_ms
+
+
+@app.post("/api/games/<gid>/analyze")
+def api_analyze_saved(gid):
+    if not ID_RE.match(gid):
+        abort(404, description="Partida inválida.")
+    current = live_runner()
+    if current and current.game_id == gid:
+        return jsonify({"error": "Esperá a que termine o detené la partida antes de analizarla."}), 409
+    path = GAMES_DIR / f"{gid}.json"
+    if not path.exists():
+        abort(404, description="No encontré esa partida.")
+    data = read_json(path, None)
+    if not data or "meta" not in data or "plies" not in data:
+        abort(400, description="Archivo de partida inválido.")
+    body = request.get_json(silent=True) or {}
+    engine_spec, depth, time_ms = _parse_analysis_opts(body)
+    try:
+        analysis = analyze_game(data, engine_spec=engine_spec, depth=depth, time_ms=time_ms)
+    except Exception as exc:
+        return jsonify({"error": f"No pude analizar la partida: {exc}"}), 500
+    with file_lock:
+        fresh = read_json(path, data)
+        fresh["analysis"] = analysis
+        save_game(path, fresh)
+    return jsonify({"ok": True, "analysis": analysis})
+
+
+@app.post("/api/analyze")
+def api_analyze_inline():
+    body = json_body()
+    data = body.get("game")
+    if not isinstance(data, dict) or "meta" not in data or "plies" not in data:
+        abort(400, description="Falta el objeto de partida.")
+    engine_spec, depth, time_ms = _parse_analysis_opts(body)
+    try:
+        analysis = analyze_game(data, engine_spec=engine_spec, depth=depth, time_ms=time_ms)
+    except Exception as exc:
+        return jsonify({"error": f"No pude analizar la partida: {exc}"}), 500
+    return jsonify({"ok": True, "analysis": analysis})
 
 
 def main():

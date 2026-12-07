@@ -18,6 +18,7 @@ from prompts import (
     parse_move,
     parse_reply_detailed,
 )
+from uci_engine import UCIClient
 
 META_KEYS = (
     "provider",
@@ -32,6 +33,11 @@ META_KEYS = (
     "mind_reading",
     "tell_mind_read",
     "chaos_aware",
+    "uci_elo",
+    "uci_time_ms",
+    "uci_depth",
+    "uci_nodes",
+    "uci_weights",
 )
 CONFIG_KEYS = (
     "max_retries_per_move",
@@ -250,6 +256,7 @@ class GameRunner(threading.Thread):
             meta["termination"] = "in_progress"
             for key in ("error", "error_traceback", "error_context", "forfeit", "stats", "finished"):
                 meta.pop(key, None)
+            self.game.pop("analysis", None)
         else:
             started = datetime.datetime.now()
             self.game_id = "game_" + started.strftime("%Y%m%d_%H%M%S")
@@ -346,6 +353,13 @@ class GameRunner(threading.Thread):
         for color, p in sides.items():
             if self.mock:
                 clients[color] = MockClient()
+            elif p.get("provider") == "uci":
+                clients[color] = UCIClient(
+                    p,
+                    stop_event=self.stop_event,
+                    on_event=self.event,
+                    chaos=chaos,
+                )
             else:
                 clients[color] = LLMClient(
                     p,
@@ -405,6 +419,24 @@ class GameRunner(threading.Thread):
                 side = "white" if color == chess.WHITE else "black"
                 me, opp = sides[color], sides[not color]
                 client = clients[color]
+
+                # En modo caos, un motor UCI solo juega ajedrez legal: si recibió jaque mate
+                # o quedó ahogado (y no puede capturar al rey rival), la partida termina acá.
+                if chaos and not self.mock and me.get("provider") == "uci":
+                    opp_king = board.king(not color)
+                    can_capture_king = opp_king is not None and bool(board.attackers(color, opp_king))
+                    if not can_capture_king and not any(board.legal_moves):
+                        with self.lock:
+                            if board.is_check():
+                                meta["result"] = "0-1" if color == chess.WHITE else "1-0"
+                                meta["termination"] = "checkmate"
+                                msg = f"{me['name']} ({side}) recibió jaque mate sin jugadas legales."
+                            else:
+                                meta["result"] = "1/2-1/2"
+                                meta["termination"] = "stalemate"
+                                msg = f"{me['name']} ({side}) quedó ahogado sin jugadas legales."
+                        self.event(msg)
+                        break
 
                 being_read = bool(opp["mind_reading"] and me["tell_mind_read"])
                 aware = chaos and bool(me.get("chaos_aware"))
@@ -624,3 +656,7 @@ class GameRunner(threading.Thread):
                     current_ctx["api_retries"] = list(getattr(cli, "last_api_retries", []))
                     meta["error_context"] = current_ctx
             self.event(f"ERROR: {exc}")
+        finally:
+            for cli in clients.values():
+                if hasattr(cli, "close"):
+                    cli.close()

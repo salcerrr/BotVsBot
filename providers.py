@@ -50,6 +50,19 @@ PROVIDERS = {
         "reasoning_effort": "",
         "key_url": "",
     },
+    "uci": {
+        "label": "Motor de ajedrez UCI (Stockfish / Maia local)",
+        "short": "Stockfish",
+        "base_url": "",
+        "model": "stockfish (auto)",
+        "models": ["stockfish (auto)"],
+        "model_hint": "stockfish (auto) o ruta al .exe",
+        "needs_key": False,
+        "min_interval": 0,
+        "reasoning_effort": "",
+        "key_url": "",
+        "is_uci": True,
+    },
     "custom": {
         "label": "Otro (compatible con OpenAI)",
         "short": "Modelo",
@@ -81,6 +94,11 @@ def default_player(provider_id):
         "mind_reading": False,
         "tell_mind_read": False,
         "chaos_aware": False,
+        "uci_elo": 1500,
+        "uci_time_ms": 200,
+        "uci_depth": 0,
+        "uci_nodes": 0,
+        "uci_weights": "",
     }
 
 
@@ -143,7 +161,7 @@ def normalize_player(raw, side_label, require_model=True):
     if context not in CONTEXT_LEVELS:
         raise ValueError(f"Contexto del tablero inválido en las {side_label}.")
 
-    return {
+    player = {
         "provider": pid,
         "name": name,
         "model": model,
@@ -156,6 +174,18 @@ def normalize_player(raw, side_label, require_model=True):
         "tell_mind_read": bool(raw.get("tell_mind_read")),
         "chaos_aware": bool(raw.get("chaos_aware")),
     }
+    if pid == "uci":
+        elo_raw = raw.get("uci_elo")
+        if elo_raw in (None, "", 0, "0"):
+            uci_elo = 0
+        else:
+            uci_elo = _number(elo_raw, "Elo del motor UCI", 1500, 600, 3190, _int)
+        player["uci_elo"] = uci_elo
+        player["uci_time_ms"] = _number(raw.get("uci_time_ms"), "Tiempo por jugada (ms)", 200, 10, 10000, _int)
+        player["uci_depth"] = _number(raw.get("uci_depth"), "Profundidad máxima", 0, 0, 25, _int)
+        player["uci_nodes"] = _number(raw.get("uci_nodes"), "Límite de nodos", 0, 0, 10000000, _int)
+        player["uci_weights"] = str(raw.get("uci_weights") or "").strip()
+    return player
 
 
 def normalize_config(raw):

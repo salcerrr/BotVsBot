@@ -32,7 +32,9 @@ def build_system_prompt(color, being_read, chaos_aware=False, chaos_total=False)
             "If you submit an illegal move it is PLAYED ANYWAY, not rejected, as long as it is "
             "physically possible: you must name a piece you really have, the destination must be "
             "on the board, and it cannot hold one of your own pieces. Pieces may move however you "
-            "like (a knight can slide like a queen, a pawn can jump, you can ignore a check). "
+            "like (a knight can slide like a queen, a pawn can jump). You are physically allowed "
+            "to ignore a check, WARNING: if your king remains attacked at the end of your turn "
+            "your opponent can capture your king on the very next turn and win immediately! "
             'For an illegal move write coordinates in "move", e.g. "e2e5" (from-square then '
             "to-square, add q/r/b/n to promote). Checkmate and stalemate do NOT end the game: it "
             "ends only when a king is captured. IMPORTANT KING RULE: you CANNOT capture the "
@@ -45,11 +47,11 @@ def build_system_prompt(color, being_read, chaos_aware=False, chaos_total=False)
         )
         if chaos_total:
             text += (
-                "\nTOTAL CHAOS: reality bends for you. If you name a piece you do not have "
-                "(even one that was captured, never a second King), it APPEARS from nothing on "
-                'the destination square (never directly on top of a king) — include the piece '
-                'letter to spawn a specific piece, e.g. "Qe6" or "Qd1e6" (bare coordinates from '
-                'an empty square like "d1e6" spawn a pawn). If you move onto one of your own '
+                "\nTOTAL CHAOS: reality bends for you. You can make pieces APPEAR from nothing "
+                '(never a second King, and never directly on top of a king) using "@" syntax '
+                'like "Q@e6", "R@d7", "N@f6" (works even if you already have that piece type), '
+                'or by naming a piece you do not have like "Qe6" or "Qd1e6" (bare coordinates '
+                'from an empty square like "d1e6" spawn a pawn). If you move onto one of your own '
                 "pieces (never your king), that piece is deleted, as if captured. If the origin "
                 "and destination are the same square you pass your turn. Castling always works "
                 "(a missing rook appears, never overwriting the opposing king). The only things "
@@ -82,6 +84,99 @@ def board_ascii(board):
     return "\n".join(rows)
 
 
+def _piece_label(piece, sq):
+    sq_name = chess.square_name(sq)
+    if piece.piece_type == chess.PAWN:
+        return f"Pawn {sq_name}"
+    return f"{piece.symbol().upper()}{sq_name}"
+
+
+def piece_list_lines(board):
+    """Lista explícita de piezas por casilla para evitar alucinaciones espaciales."""
+    order = (chess.KING, chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)
+    lines = []
+    for col, label in ((chess.WHITE, "White"), (chess.BLACK, "Black")):
+        majors = []
+        for pt in order:
+            sym = chess.piece_symbol(pt).upper()
+            for sq in sorted(board.pieces(pt, col)):
+                majors.append(f"{sym}{chess.square_name(sq)}")
+        pawns = [chess.square_name(sq) for sq in sorted(board.pieces(chess.PAWN, col))]
+        parts = ", ".join(majors) if majors else "(none)"
+        pawn_str = ", ".join(pawns) if pawns else "(none)"
+        lines.append(f"{label} pieces: {parts} | Pawns: {pawn_str}")
+    return lines
+
+
+def check_warning_line(board, color, chaos_aware=False):
+    """Devuelve aviso explícito si el rey del jugador está atacado ahora mismo, o None."""
+    king_sq = board.king(color)
+    if king_sq is None:
+        return None
+    attackers = sorted(board.attackers(not color, king_sq))
+    if not attackers:
+        return None
+    att_names = []
+    for sq in attackers:
+        p = board.piece_at(sq)
+        if p:
+            att_names.append(_piece_label(p, sq))
+    k_name = chess.square_name(king_sq)
+    by_str = ", ".join(att_names)
+    block_note = ""
+    if len(attackers) == 1:
+        att_sq = attackers[0]
+        att_p = board.piece_at(att_sq)
+        if att_p and att_p.piece_type in (chess.QUEEN, chess.ROOK, chess.BISHOP):
+            between = sorted(chess.SquareSet(chess.between(att_sq, king_sq)))
+            if between:
+                sq_list = ", ".join(chess.square_name(s) for s in between)
+                block_note = f" (squares between attacker and king that block the check: {sq_list})"
+    elif len(attackers) > 1:
+        block_note = " (double check)"
+
+    if chaos_aware:
+        return (
+            f"DANGER: Your King on {k_name} is IN CHECK by {by_str}{block_note}! "
+            "If you leave your king attacked, your opponent will capture it next turn and win immediately."
+        )
+    return f"STATUS: Your King on {k_name} is IN CHECK by {by_str}{block_note}."
+
+
+def attack_summary_lines(board, color):
+    """Resumen factual de amenazas inmediatas (piezas propias atacadas y rivales atacadas)."""
+    val_rank = {chess.KING: 6, chess.QUEEN: 5, chess.ROOK: 4, chess.BISHOP: 3, chess.KNIGHT: 2, chess.PAWN: 1}
+    own_attacked = []
+    opp_attacked = []
+
+    for sq, piece in board.piece_map().items():
+        if piece.color == color:
+            atts = sorted(board.attackers(not color, sq))
+            if atts:
+                by = ", ".join(_piece_label(board.piece_at(a), a) for a in atts[:3] if board.piece_at(a))
+                tag = " [IN CHECK!]" if piece.piece_type == chess.KING else ""
+                own_attacked.append((val_rank[piece.piece_type], sq, f"{_piece_label(piece, sq)}{tag} (by {by})"))
+        else:
+            atts = sorted(board.attackers(color, sq))
+            if atts:
+                by = ", ".join(_piece_label(board.piece_at(a), a) for a in atts[:3] if board.piece_at(a))
+                tag = " [LEGAL CAPTURE WINS!]" if piece.piece_type == chess.KING else ""
+                opp_attacked.append((val_rank[piece.piece_type], sq, f"{_piece_label(piece, sq)}{tag} (with {by})"))
+
+    own_attacked.sort(key=lambda x: (-x[0], x[1]))
+    opp_attacked.sort(key=lambda x: (-x[0], x[1]))
+    lines = []
+    if own_attacked:
+        lines.append("Your pieces under attack: " + "; ".join(x[2] for x in own_attacked[:8]))
+    else:
+        lines.append("Your pieces under attack: none")
+    if opp_attacked:
+        lines.append("Opponent pieces you attack: " + "; ".join(x[2] for x in opp_attacked[:8]))
+    else:
+        lines.append("Opponent pieces you attack: none")
+    return lines
+
+
 def build_user_prompt(board, san_history, color, active_context,
                       mind_reading, opponent_thought, failed_attempts, chaos_aware=False,
                       chaos_total=False, truncated_count=0, unreadable_count=0):
@@ -100,11 +195,18 @@ def build_user_prompt(board, san_history, color, active_context,
         lines.append("No moves have been played yet.")
 
     if has_board:
+        warn = check_warning_line(board, color, chaos_aware=chaos_aware)
+        if warn:
+            lines.append("")
+            lines.append(warn)
         lines.append("")
         lines.append("Current position is already up to date (do NOT replay the move history from move 1):")
         lines.append(f"FEN: {board.fen()}")
         lines.append("Board (uppercase = White, lowercase = Black, '.' = empty):")
         lines.append(board_ascii(board))
+        lines.extend(piece_list_lines(board))
+        if active_context == "board+legal":
+            lines.extend(attack_summary_lines(board, color))
         if san_history:
             lines.append("")
             lines.append(f"Move history (reference only): {format_history(san_history)}")

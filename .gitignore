@@ -5,6 +5,9 @@ settings.json
 # Partidas guardadas localmente
 games/
 
+# Motores UCI locales (binarios grandes como stockfish.exe)
+engines/
+
 # Python
 __pycache__/
 *.py[cod]

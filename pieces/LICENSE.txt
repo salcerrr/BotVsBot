@@ -1,0 +1,4 @@
+Staunty SVG chess piece set
+Source: https://github.com/lichess-org/lila/tree/master/public/piece/staunty
+Original creator: sadsnake1
+License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)

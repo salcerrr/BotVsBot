@@ -39,7 +39,7 @@ _RETRY_HMS = re.compile(
     re.IGNORECASE,
 )
 _DAILY_QUOTA_RE = re.compile(
-    r"\b(?:tokens per day|requests per day|TPD|RPD|daily limit|quota exceeded for metric.*PerDay)\b",
+    r"(?:\b(?:tokens per day|requests per day|TPD|RPD|daily limit)\b|quota exceeded for metric.*PerDay|request too large|reduce max_tokens|exceed the enforced limit)",
     re.IGNORECASE,
 )
 MAX_RETRY_WAIT_S = 180.0
